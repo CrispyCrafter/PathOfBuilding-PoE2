@@ -1,6 +1,6 @@
 """pull.py <character> <out.json> : fetch a character from the PoE API with PoB's saved login (read-only). Token is never printed."""
 import json, os, re, sys, urllib.error, urllib.parse, urllib.request
-s = open(os.path.expanduser("~/Library/Application Support/Path of Building (PoE2)/Settings.xml")).read()
+s = open(os.path.expanduser(os.getenv("POB_SETTINGS") or ("~/Library/Application Support" if sys.platform == "darwin" else "~/.local/share") + "/Path of Building (PoE2)/Settings.xml")).read()
 t = re.search(r'lastToken="([^"]+)"', s)
 if not t: raise SystemExit("No login saved: log in from PoB's Import tab first")
 r = urllib.request.Request("https://api.pathofexile.com/character/poe2/" + urllib.parse.quote(sys.argv[1]),
