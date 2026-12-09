@@ -1,4 +1,5 @@
 -- Headless PoB helpers. Run with cwd = PoB src/.
+io.stdout:setvbuf("line") -- stdout is a pipe through guard.py: without this nothing shows until the run ends
 dofile("HeadlessWrapper.lua")
 collectgarbage("setpause", 120) -- Launch.lua sets 400, which lets garbage grow to 4x before collecting
 local H = {}
