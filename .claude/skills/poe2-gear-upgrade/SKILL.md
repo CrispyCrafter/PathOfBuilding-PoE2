@@ -14,6 +14,10 @@ Pull the character, fetch trade listings, score them all in PoB in one process, 
 - A normal run peaks around 300-550 MB. Anything near 1 GB is a leak: stop and find it.
 - Do not background or parallelise these runs.
 
+## Linux setup (once per machine)
+
+`run.sh` and the Python scripts work on macOS and Linux. On Linux, PoB needs LuaJIT at the commit SimpleGraphic pins (`2460b3ff`); Arch and mise LuaJIT builds fail (`+=` syntax, or the `#@` first line). Build it into `~/.local/opt/luajit-pob` (plain `make`, about 30 s), then compile `lua-utf8.so` from starwing/luautf8 0.1.6 into `~/.local/opt/luajit-pob/lib/lua/5.1/`: `gcc -O2 -shared -fPIC -I$P/include/luajit-2.1 lutf8lib.c -o ...`. PoB's login is read from `~/.local/share/Path of Building (PoE2)/Settings.xml`, or set `POB_SETTINGS` to the file's path.
+
 ## Steps
 
 Set `K` to this skill's `scripts` folder (absolute) and `W` to a working folder in the session scratchpad with `import/` and `q/` inside. Pass absolute paths: `run.sh` changes into `src/`. Read the user's goals from memory first (main skill, exclusions, whether ES matters).
