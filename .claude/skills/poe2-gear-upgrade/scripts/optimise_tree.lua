@@ -21,6 +21,12 @@ local w = {} for x in (os.getenv("W") or "1,0.6,1,0.4,0.4"):gmatch("[^,]+") do w
 local excluded = {} for x in (os.getenv("EXCLUDE") or "Ambrosia,Extraction,Lifetap,Elemental Focus,Necromantic Talisman"):gmatch("[^,]+") do excluded[x] = true end
 
 H.load(ARGS[1]); H.setMainSkill(SKILL); H.recalc()
+-- Companion damage-sharing (Loyalty): with reused skills PoB re-adds the companion's mods every calc and keeps them (+50 KB per calc,
+-- 2.5 GB in 30 s). Pinning the companion life pool to its full-calc value slows it 3x but does not stop it: for runs over ~60 s take Loyalty out and put it back after. ponytail: tree nodes that raise minion life are then ignored.
+if build.calcsTab.mainEnv.player.modDB:HasMod("BASE", nil, "TakenFromCompanionBeforeYou", "TakenFromCompanionBeforeYouFromDeflected") then
+	local cl = build.calcsTab.mainEnv.player.modDB:Sum("BASE", nil, "TotalCompanionLife")
+	H.setConfig("TotalCompanionLife", cl); H.recalc(); print(("companion life pinned at %d (Loyalty leak workaround)"):format(cl))
+end
 local spec, calc = build.spec, build.calcsTab:GetMiscCalculator()
 local base = H.measure(calc({}))
 -- divisors for the log scores, floored so a build with no ES, recharge or DPS yet (a fresh levelling build) still scores
@@ -115,7 +121,7 @@ local function refunds(s) local c = 0; for id in pairs(start) do if not s.set[id
 -- constraint violation, smooth (no fixed cost) so a search can cross it: attributes, MINSTR, DPS floor. 0 = feasible
 local function penalty(m)
 	return 5 * (math.max(0, (m.reqInt or 0) - m.int) + math.max(0, (m.reqStr or 0) - m.str) + math.max(0, (m.reqDex or 0) - m.dex))
-		+ math.max(0, MINSTR - m.str) * 5 + math.max(0, FLOOR - m.sdps / ref.sdps) * 400
+		+ math.max(0, MINSTR - m.str) * 5 + math.max(0, FLOOR - 0.001 - m.sdps / ref.sdps) * 400 -- 0.1% slack: the fast path can sit a hair under the full calc (Deliberation build: no tree was feasible, not even the current one)
 end
 -- value of a state for one subproblem
 local goal = { lam = env("LAMBDA", 0.3), cap = MAXREFUND }
@@ -415,7 +421,7 @@ else
 	local t = {} for _, n in ipairs(names) do t[#t + 1] = ("%s %d/%d"):format(n, stat[n][2], stat[n][1]) end
 	print(("search: %d generations, %d evals, %.1f ms/eval; children that won a niche: %s"):format(gen, evals, (os.clock() - t0) * 1000 / evals, table.concat(t, ", ")))
 	local top for _, c in ipairs(cells) do if c.s.p == 0 and (not top or legacy(c.s) > legacy(top)) then top = c.s end end
-	print(("comparison score (earlier single score): %.2f"):format(legacy(top)))
+	if top then print(("comparison score (earlier single score): %.2f"):format(legacy(top))) else print("no feasible tree found in the population") end
 	for _, c in ipairs(cells) do if c.s.p == 0 and c.s.r <= MAXREFUND and val(c.s, goal) > val(best, goal) then best = c.s end end
 	eval(best)
 	table.sort(front, function(x, y) if x.r ~= y.r then return x.r < y.r end return x.d > y.d end)
