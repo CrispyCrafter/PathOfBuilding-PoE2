@@ -2,7 +2,8 @@
 per price cap (ex), and save the top-n listings of each (by weighted sum) to <slot>.results.json. Auth: PoB's saved OAuth token. Honours 429 Retry-After."""
 import json, re, sys, time, glob, os, urllib.request, urllib.parse, urllib.error
 
-SETTINGS = os.path.expanduser(os.getenv("POB_SETTINGS") or ("~/Library/Application Support" if sys.platform == "darwin" else "~/.local/share") + "/Path of Building (PoE2)/Settings.xml")
+# PoB login: POB_SETTINGS, else dev mode (src/Settings.xml), else the installed app's data folder
+SETTINGS = next(p for p in [os.getenv("POB_SETTINGS") or "", os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../../src/Settings.xml"), os.path.expanduser(("~/Library/Application Support" if sys.platform == "darwin" else "~/.local/share") + "/Path of Building (PoE2)/Settings.xml")] if os.path.isfile(p))
 TOKEN = re.search(r'lastToken="([^"]+)"', open(SETTINGS).read()).group(1)
 HOST = "https://www.pathofexile.com/api/trade2"
 HDR = {"Authorization": "Bearer " + TOKEN, "User-Agent": "OAuth pob/2.0", "Content-Type": "application/json"}
