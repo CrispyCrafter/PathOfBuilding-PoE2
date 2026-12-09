@@ -16,7 +16,7 @@ Pull the character, fetch trade listings, score them all in PoB in one process, 
 
 ## Linux setup (once per machine)
 
-`run.sh` and the Python scripts work on macOS and Linux. On Linux, PoB needs LuaJIT at the commit SimpleGraphic pins (`2460b3ff`); Arch and mise LuaJIT builds fail (`+=` syntax, or the `#@` first line). Build it into `~/.local/opt/luajit-pob` (plain `make`, about 30 s), then compile `lua-utf8.so` from starwing/luautf8 0.1.6 into `~/.local/opt/luajit-pob/lib/lua/5.1/`: `gcc -O2 -shared -fPIC -I$P/include/luajit-2.1 lutf8lib.c -o ...`. PoB's login is read from `~/.local/share/Path of Building (PoE2)/Settings.xml`, or set `POB_SETTINGS` to the file's path.
+`run.sh` and the Python scripts work on macOS and Linux. On Linux, PoB needs LuaJIT at the commit SimpleGraphic pins (`2460b3ff`); Arch and mise LuaJIT builds fail (`+=` syntax, or the `#@` first line). Build it into `~/.local/opt/luajit-pob` (plain `make`, about 30 s), then compile `lua-utf8.so` from starwing/luautf8 0.1.6 into `~/.local/opt/luajit-pob/lib/lua/5.1/`: `gcc -O2 -shared -fPIC -I$P/include/luajit-2.1 lutf8lib.c -o ...`. The native GUI (`runtime-linux/PathOfBuilding src/Launch.lua`, built from SimpleGraphic branch `linux-port`) runs in dev mode, so builds and the login live in `src/Builds/` and `src/Settings.xml`; the scripts look there first (override with `POB_SETTINGS`).
 
 ## Steps
 
