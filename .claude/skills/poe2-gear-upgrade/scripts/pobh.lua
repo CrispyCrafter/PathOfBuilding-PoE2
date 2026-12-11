@@ -101,6 +101,13 @@ function H.measure(o)
 	s.mhF, s.mhP, s.mhC = o.FireMaximumHitTaken or 0, o.PhysicalMaximumHitTaken or 0, o.ChaosMaximumHitTaken or 0
 	s.rar = ((o.EffectiveLootRarityMod or 1) - 1) * 100
 	s.ms = o.EffectiveMovementSpeedMod or 1
+	s.stunHit = o.HeavyStunBuildupAvg or 0
+	s.stun = s.stunHit * (o.Speed or 1) * s.sustain
+	s.freezeHit = o.FreezeBuildupAvg or 0
+	s.freeze = s.freezeHit * (o.Speed or 1) * s.sustain
+	s.pinHit = o.PinBuildupAvg or 0
+	s.pin = s.pinHit * (o.Speed or 1) * s.sustain
+	s.speed = o.Speed or 1
 	return s
 end
 
