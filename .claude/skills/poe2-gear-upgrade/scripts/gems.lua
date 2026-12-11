@@ -8,9 +8,9 @@
 local ARGS, SELF = { ... }, arg[0]
 local H = dofile(SELF:gsub("[^/]+$", "") .. "pobh.lua")
 local function env(n, d) return tonumber(os.getenv(n) or d) end
-local SEC, FLOOR, MINSTR, LAM = env("SEC", 240), env("DPSFLOOR", 1), env("MINSTR", 0), env("LAMBDA", 0.3)
+local SEC, FLOOR, MINSTR, LAM, STUNW = env("SEC", 240), env("DPSFLOOR", 1), env("MINSTR", 0), env("LAMBDA", 0.3), env("STUNW", 0)
 math.randomseed(env("SEED", 1)); for _ = 1, 10 do math.random() end
-local w = {} for x in (os.getenv("W") or "1,0.6,1,0.4,0.4"):gmatch("[^,]+") do w[#w + 1] = tonumber(x) end
+local w = {} for x in (os.getenv("W") or "1,0.3,1,0.4,0.4"):gmatch("[^,]+") do w[#w + 1] = tonumber(x) end
 local excluded = {} for x in (os.getenv("EXCLUDE") or "Ambrosia,Lifetap,Elemental Focus,Blood Magic,Extraction"):gmatch("[^,]+") do excluded[x] = true end
 local only = os.getenv("GROUPS") and {} for x in (os.getenv("GROUPS") or ""):gmatch("[^,]+") do only[x] = true end
 
@@ -48,12 +48,16 @@ local gkey = {} for i, g in ipairs(groups) do gkey[g.g] = i end
 local MF = { "skillMinion", "skillMinionCalcs", "skillMinionItemSet", "skillMinionItemSetCalcs", "skillMinionSkill", "skillMinionSkillCalcs" }
 local orig = {} for _, g in ipairs(groups) do for _, gem in ipairs(g.g.gemList) do orig[gem] = {} for _, f in ipairs(MF) do orig[gem][f] = gem[f] end end end
 local function clean(grp) for _, gem in ipairs(grp.gemList) do for _, f in ipairs(MF) do gem[f] = orig[gem][f] end end end
+local origGem = {} for k, p in ipairs(pos) do local g = p.grp.gemList[p.i]; origGem[k] = { id = g.gemId, level = g.level, quality = g.quality or 0 } end
 local function current() local s = {} for k, p in ipairs(pos) do s[k] = p.grp.gemList[p.i].gemId end return s end
 local function apply(s)
 	local touched = {}
 	for k, p in ipairs(pos) do local gem = p.grp.gemList[p.i]
 		if gem.gemId ~= s[k] then local gd = data.gems[s[k]]
-			gem.gemId, gem.nameSpec, gem.skillId, gem.level, gem.quality = s[k], gd.name, gd.grantedEffectId, gd.naturalMaxLevel or 1, 0
+			local og = origGem[k]
+			gem.gemId, gem.nameSpec, gem.skillId = s[k], gd.name, gd.grantedEffectId
+			if s[k] == og.id then gem.level, gem.quality = og.level, og.quality
+			else gem.level, gem.quality = gd.naturalMaxLevel or 1, og.quality end
 			touched[p.grp] = true
 		end
 	end
@@ -73,89 +77,111 @@ local function legal(s)
 end
 
 local base = measure()
-local ref = { sdps = math.max(base.sdps, 1), es = math.max(base.es, 1), ehp = math.max(base.ehp, 1), rc = math.max(base.rc, 1), dl = math.max(base.dl, 0.1) }
-local wf = w[2] + w[3] + w[4] + (w[5] or 0)
+local esOff = base.es < 100 and 150 or 0
+local function rcRate(m) return m.es >= 10 and (m.rc / m.es) or (base.es < 100 and 0.125 or 0.01) end
+local ref = { sdps = math.max(base.sdps, 1), stun = math.max(base.stun, 1e-4), es = base.es + esOff, ehp = math.max(base.ehp, 1), rc = math.max(rcRate(base), 0.01), dl = math.max(base.dl, 0.1) }
+local wd, wf = 1 + STUNW, w[2] + w[3] + w[4] + (w[5] or 0)
 local cache, evals = {}, 0
 local function score(s)
 	local key = table.concat(s, ",")
-	if cache[key] then return cache[key].v, cache[key].m end
-	if not legal(s) then cache[key] = { v = -1e9 } return -1e9 end
+	local c = cache[key]
+	if c then return c.v, c.p, c.m, c.raw end
+	if not legal(s) then cache[key] = { v = -1e9, p = 1e9, raw = -1e9 } return -1e9, 1e9, nil, -1e9 end
 	apply(s); local m = measure(); evals = evals + 1
-	local d = 100 * math.log(math.max(m.sdps, 1) / ref.sdps)
-	local f = 100 / wf * (w[2] * math.log(math.max(m.es, 1) / ref.es) + w[3] * math.log(math.max(m.ehp, 1) / ref.ehp) + w[4] * math.log(math.max(m.rc, 1) / ref.rc) - (w[5] or 0) * math.log(math.max(m.dl, 0.1) / ref.dl))
+	local d = 100 / wd * (math.log(math.max(m.sdps, 1) / ref.sdps) + (STUNW > 0 and STUNW * math.log(math.max(m.stun, 1e-4) / ref.stun) or 0))
+	local f = 100 / wf * (w[2] * math.log(math.max(m.es + esOff, 1) / ref.es) + w[3] * math.log(math.max(m.ehp, 1) / ref.ehp) + w[4] * math.log(math.max(rcRate(m), 0.01) / ref.rc) - (w[5] or 0) * math.log(math.max(m.dl, 0.1) / ref.dl))
 	local p = 5 * (math.max(0, (m.reqInt or 0) - m.int) + math.max(0, (m.reqStr or 0) - m.str) + math.max(0, (m.reqDex or 0) - m.dex))
-		+ math.max(0, MINSTR - m.str) * 5 + math.max(0, FLOOR - m.sdps / ref.sdps) * 400 + math.max(0, -m.spirit) * 5
-	local v = LAM * d + (1 - LAM) * f - p
-	cache[key] = { v = v, m = m, p = p }
-	return v, m
+		+ math.max(0, MINSTR - m.str) * 5 + math.max(0, FLOOR - 0.001 - m.sdps / ref.sdps) * 400 + math.max(0, -m.spirit) * 5
+	local raw = LAM * d + (1 - LAM) * f
+	local v = raw - p
+	cache[key] = { v = v, p = p, m = m, raw = raw }
+	return v, p, m, raw
+end
+local function better(va, pa, vb, pb)
+	local fa, fb = (pa or 1) == 0, (pb or 1) == 0
+	if fa ~= fb then return fa end
+	return va > vb + 1e-6
 end
 
 local start = current()
-local function sweep(s, v, deadline)
+local function sweep(s, v, p, deadline)
 	local improved = true
 	while improved and os.clock() < deadline do
 		improved = false
 		local order = {} for k = 1, #pos do order[k] = k end
 		for k = #order, 2, -1 do local j = math.random(k); order[k], order[j] = order[j], order[k] end
 		for _, k in ipairs(order) do
-			local old, bestId, bestV = s[k], s[k], v
-			for _, id in ipairs(pos[k].compat) do if id ~= old then s[k] = id; local nv = score(s); if nv > bestV + 1e-6 then bestId, bestV = id, nv end end end
-			s[k] = bestId; if bestId ~= old then v, improved = bestV, true end
+			local old, bestId, bestV, bestP = s[k], s[k], v, p
+			for _, id in ipairs(pos[k].compat) do
+				if id ~= old then
+					s[k] = id; local nv, np = score(s)
+					if better(nv, np, bestV, bestP) then bestId, bestV, bestP = id, nv, np end
+				end
+			end
+			s[k] = bestId; if bestId ~= old then v, p, improved = bestV, bestP, true end
 			if os.clock() > deadline then break end
 		end
 	end
-	return s, v
+	return s, v, p
 end
 local function copy(s) local c = {} for k, x in ipairs(s) do c[k] = x end return c end
 
 local t0 = os.clock()
-local v0 = score(start)
+local v0, p0 = score(start)
 print(("%d groups, %d support positions, %d supports, start score %.2f"):format(#groups, #pos, #supports, v0))
-local best, bestV = copy(start), v0
+local best, bestV, bestP = copy(start), v0, p0
 for path in (os.getenv("INIT") or ""):gmatch("[^,]+") do -- seed from an earlier result: read its gems by group skill and position
 	local f = assert(io.open(path)); local x = f:read("*a"); f:close()
 	local s = copy(start) -- ponytail: matches groups by order in the file, fine for results of this script on the same build
 	local list = {} for grp in x:gmatch("<Skill [^>]*>(.-)</Skill>") do local gl = {} for n in grp:gmatch('<Gem [^>]-nameSpec="([^"]+)"') do gl[#gl + 1] = n end list[#list + 1] = gl end
 	for k, p in ipairs(pos) do for gi, g in ipairs(tab.socketGroupList) do if g == p.grp and list[gi] and list[gi][p.i] then
 		for _, id in ipairs(p.compat) do if data.gems[id].name == list[gi][p.i] then s[k] = id end end end end end
-	local v = score(s); if v > bestV then best, bestV = s, v end
+	local v, p = score(s); if better(v, p, bestV, bestP) then best, bestV, bestP = s, v, p end
 end
--- screen: score every compatible support alone in each position, keep the TOPK best (+ the current gem); later sweeps only try those
+-- screen: keep TOPK by penalised score PLUS top unpenalised, raw DPS, mana-headroom, and Spirit-saving supports so 2-gem synergies survive
 local TOPK = env("TOPK", 12)
 for k, p in ipairs(pos) do
 	local s, sc = copy(start), {}
-	for _, id in ipairs(p.compat) do s[k] = id; sc[#sc + 1] = { id = id, v = score(s) } end
-	table.sort(sc, function(a, b) return a.v > b.v end)
-	local keep, seen = {}, {} for i = 1, math.min(TOPK, #sc) do keep[#keep + 1] = sc[i].id; seen[sc[i].id] = true end
+	for _, id in ipairs(p.compat) do
+		s[k] = id; local v, _, m, raw = score(s)
+		if m then sc[#sc + 1] = { id = id, v = v, raw = raw, dps = m.dps, stun = m.stun, mana = m.manaRec / math.max(m.manaCost, 0.1), spirit = m.spirit } end
+	end
+	local keep, seen = {}, {}
+	local function take(field, n)
+		table.sort(sc, function(a, b) return a[field] > b[field] end)
+		for i = 1, math.min(n, #sc) do local id = sc[i].id; if not seen[id] then seen[id] = true; keep[#keep + 1] = id end end
+	end
+	take("v", TOPK); take("raw", 4); take("dps", 3); take("mana", 3); take("spirit", 2)
+	if STUNW > 0 then take("stun", 4) end
 	if not seen[start[k]] then keep[#keep + 1] = start[k] end
 	p.compat = keep
 end
-print(("screened in %.0fs (%d evals), %d candidates per position"):format(os.clock() - t0, evals, TOPK))
-local cur, curV = sweep(copy(best), bestV, t0 + SEC)
-if curV > bestV then best, bestV = copy(cur), curV end
+print(("screened in %.0fs (%d evals), ~%d candidates per position"):format(os.clock() - t0, evals, #pos[1].compat))
+local cur, curV, curP = sweep(copy(best), bestV, bestP, t0 + SEC)
+if better(curV, curP, bestV, bestP) then best, bestV, bestP = copy(cur), curV, curP end
 local kicks = 0
 while os.clock() - t0 < SEC do
 	kicks = kicks + 1
 	local s = copy(best)
 	for _ = 1, math.random(2, 4) do local k = math.random(#pos); s[k] = pos[k].compat[math.random(#pos[k].compat)] end
-	local v = score(s)
-	s, v = sweep(s, v, t0 + SEC)
-	if v > bestV + 1e-6 then best, bestV = copy(s), v; print(("  kick %d: score %.2f (%.0fs)"):format(kicks, v, os.clock() - t0)) end
+	local v, p = score(s)
+	s, v, p = sweep(s, v, p, t0 + SEC)
+	if better(v, p, bestV, bestP) then best, bestV, bestP = copy(s), v, p; print(("  kick %d: score %.2f (%.0fs)"):format(kicks, v, os.clock() - t0)) end
 end
 
--- minimal change set: put back any changed position whose change is worth less than MINGAIN (0.1 score)
+-- minimal change set: put back any changed position whose change is worth less than MINGAIN (0.1 score), without losing feasibility
 local MINGAIN = env("MINGAIN", 0.1)
 repeat local reverted = false
 	for k in ipairs(pos) do if best[k] ~= start[k] then
-		local s = copy(best); s[k] = start[k]; local v = score(s)
-		if v > bestV - MINGAIN then best, bestV, reverted = s, v, true end
+		local s = copy(best); s[k] = start[k]; local v, p = score(s)
+		if (p == 0 or bestP > 0) and v > bestV - MINGAIN then best, bestV, bestP, reverted = s, v, p, true end
 	end end
 until not reverted
 score(best); local fin = cache[table.concat(best, ",")].m
 print(("%d evals, %d kicks in %.0fs, score %.2f -> %.2f"):format(evals, kicks, os.clock() - t0, v0, bestV))
 print("before: " .. H.fmt(base) .. (" Spirit %d"):format(base.spirit))
 print("after:  " .. H.fmt(fin) .. (" Spirit %d"):format(fin.spirit))
-print(("change: sDPS %+.1f%%  ES %+.1f%%  EHP %+.1f%%"):format((fin.sdps / ref.sdps - 1) * 100, (fin.es / ref.es - 1) * 100, (fin.ehp / ref.ehp - 1) * 100))
+print(("change: sDPS %+.1f%%  ES %+.1f%%  EHP %+.1f%%"):format((fin.sdps / ref.sdps - 1) * 100, (fin.es / ref.es - 1) * 100, (fin.ehp / ref.ehp - 1) * 100) .. (STUNW > 0 and ("  stun %.1f%%/hit (%.1f%%/s, %+.1f%%)"):format(fin.stunHit, fin.stun, (fin.stun / ref.stun - 1) * 100) or ""))
 for k, p in ipairs(pos) do if best[k] ~= start[k] then
 	print(("  %-28s %-28s -> %s"):format(p.gname, data.gems[start[k]].name, data.gems[best[k]].name)) end end
 

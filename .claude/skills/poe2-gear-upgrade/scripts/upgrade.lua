@@ -12,14 +12,17 @@ local socks = {} for id in (os.getenv("JEWELS") or ""):gmatch("%d+") do socks[#s
 for _, s in ipairs(socks) do FILES[s:gsub(" ", "_")] = socks end
 local rates = {} for k, v in (os.getenv("RATES") or ""):gmatch("([%w-]+)=([%d.]+)") do rates[k] = tonumber(v) end
 rates.exalted = 1
--- log-scaled so +10% counts the same everywhere: DPS, ES, EHP, recharge, item rarity
-local w = {} for x in (os.getenv("W") or "1,0.6,1,0.4,0"):gmatch("[^,]+") do w[#w + 1] = tonumber(x) end
+-- log-scaled so +10% counts the same everywhere: DPS, ES, EHP, recharge (%/s), item rarity
+local w = {} for x in (os.getenv("W") or "1,0.3,1,0.4,0"):gmatch("[^,]+") do w[#w + 1] = tonumber(x) end
 local function plain(t) return (t:gsub("%[([^%]|]+)|([^%]]+)%]", "%2"):gsub("%[([^%]]+)%]", "%1")) end
 
 H.load(ARGS[1]); H.setMainSkill(os.getenv("SKILL") or "Spark"); H.recalc()
 local calc = build.calcsTab:GetMiscCalculator()
 local base = H.measure(calc({}))
-local function score(m) return 100 * (w[1] * math.log(m.sdps / base.sdps) + w[2] * math.log(m.es / base.es) + w[3] * math.log(m.ehp / base.ehp) + w[4] * math.log(m.rc / base.rc) + (w[5] or 0) * math.log((100 + m.rar) / (100 + base.rar))) end
+local esOff = base.es < 100 and 150 or 0
+local function rcRate(m) return m.es >= 10 and (m.rc / m.es) or (base.es < 100 and 0.125 or 0.01) end
+local ref = { sdps = math.max(base.sdps, 1), es = base.es + esOff, ehp = math.max(base.ehp, 1), rc = math.max(rcRate(base), 0.01) }
+local function score(m) return 100 * (w[1] * math.log(math.max(m.sdps, 1) / ref.sdps) + w[2] * math.log(math.max(m.es + esOff, 1) / ref.es) + w[3] * math.log(math.max(m.ehp, 1) / ref.ehp) + w[4] * math.log(math.max(rcRate(m), 0.01) / ref.rc) + (w[5] or 0) * math.log((100 + m.rar) / (100 + base.rar))) end
 local function show(r, m)
 	return ("%+6.1f %4.0fex sDPS %+5.1f%% (raw %+5.1f%%, mana %3.0f%%) ES %+5d rc %+4d EHP %+5d Life %+4d mhF %+5d mhP %+5d mhC %+5d res %+d/%+d/%+d/%+d MS %+.0f%% rarity %d%%%s"):format(score(m), r.ex,
 		(m.sdps / base.sdps - 1) * 100, (m.dps / base.dps - 1) * 100, m.sustain * 100, m.es - base.es, m.rc - base.rc, m.ehp - base.ehp, m.life - base.life,
@@ -109,7 +112,8 @@ local function value(pick)
 	if not c then
 		evals = evals + 1
 		local m = H.tryAll(list)
-		c = { m = m, ex = ex, list = list, v = score(m) - (m.reqOk and 0 or 1000) - math.max(0, minStr - m.str) * 100 - math.max(0, floor - m.sdps / base.sdps) * 1000 - resShort(m) * 100 }
+		local pen = (m.reqOk and 0 or 1000) + math.max(0, minStr - m.str) * 100 + math.max(0, floor - 0.001 - m.sdps / ref.sdps) * 1000 + resShort(m) * 100
+		c = { m = m, ex = ex, list = list, p = pen, v = score(m) - pen }
 		cache[key] = c
 	end
 	return c.v, c
@@ -117,13 +121,26 @@ end
 local cands = {}
 for i, slot in ipairs(ORDER) do
 	local rows = front[i]; table.sort(rows, function(a, b) return a.sc > b.sc end)
-	-- add the best DPS and best value-for-money pieces, which the score alone can hide
-	local byDps, byVal = { unpack(bySlot[slot] or {}) }, { unpack(bySlot[slot] or {}) }
-	table.sort(byDps, function(a, b) return a.m.sdps > b.m.sdps end); table.sort(byVal, function(a, b) return a.sc / (a.ex + 20) > b.sc / (b.ex + 20) end)
+	-- add best value-for-money, DPS, raw pool (ignoring single-slot resist dips), resist, mana, and attribute pieces so multi-slot synergies survive
+	local all = bySlot[slot] or {}
+	local function topBy(fn, n)
+		local t = { unpack(all) }
+		table.sort(t, function(a, b) return fn(a) > fn(b) end)
+		return { t, n }
+	end
+	local lists = {
+		{ rows, 8 },
+		topBy(function(a) return a.sc / (a.ex + 20) end, 3),
+		topBy(function(a) return a.m.sdps end, 2),
+		topBy(function(a) return math.log(math.max(a.m.dps, 1) / math.max(base.dps, 1)) + math.log(math.max(a.m.es + esOff, 1) / ref.es) end, 2),
+		topBy(function(a) return (a.m.fire or 0) + (a.m.cold or 0) + (a.m.light or 0) + (a.m.chaos or 0) end, 2),
+		topBy(function(a) return a.m.manaRec / math.max(a.m.manaCost, 0.1) end, 2),
+		topBy(function(a) return (a.m.str or 0) + (a.m.dex or 0) + (a.m.int or 0) end, 1),
+	}
 	local set, out = {}, {}
-	for _, t in ipairs({ { rows, 8 }, { byVal, 3 }, { byDps, 2 } }) do for j = 1, math.min(t[2], #t[1]) do local r = t[1][j]; if not set[r.id] then set[r.id] = true; out[#out + 1] = r end end end
+	for _, t in ipairs(lists) do for j = 1, math.min(t[2], #t[1]) do local r = t[1][j]; if not set[r.id] then set[r.id] = true; out[#out + 1] = r end end end
 	-- START pieces are always candidates
-	for _, r in ipairs(bySlot[slot] or {}) do if not set[r.id] and (os.getenv("START") or ""):find(r.id:sub(1, 10), 1, true) then set[r.id] = true; out[#out + 1] = r end end
+	for _, r in ipairs(all) do if not set[r.id] and (os.getenv("START") or ""):find(r.id:sub(1, 10), 1, true) then set[r.id] = true; out[#out + 1] = r end end
 	cands[slot] = out
 end
 local tStart, results = os.clock(), {}
@@ -171,7 +188,15 @@ end
 local seeds = {}
 for i = 1, math.min(tonumber(os.getenv("SEEDS") or 150), #beam) do seeds[i] = { pick = beam[i].pick, v = (value(beam[i].pick)) } end
 table.sort(seeds, function(a, b) return a.v > b.v end)
-for i = 1, math.min(3, #seeds) do climb(seeds[i].pick) end
+local climbed = {}
+for _, sd in ipairs(seeds) do
+	local distinct = true
+	for _, prev in ipairs(climbed) do
+		local d = 0; for _, s in ipairs(ORDER) do if (sd.pick[s] and sd.pick[s].id) ~= (prev[s] and prev[s].id) then d = d + 1 end end
+		if d < 2 then distinct = false break end
+	end
+	if distinct then climbed[#climbed + 1] = sd.pick; climb(sd.pick); if #climbed >= 5 then break end end
+end
 climb({})
 if os.getenv("START") then -- START="Slot=idprefix,...": also climb from this kit
 	local p = {}
@@ -183,7 +208,11 @@ if os.getenv("START") then -- START="Slot=idprefix,...": also climb from this ki
 	climb(p)
 end
 H.tryAll({})
-table.sort(results, function(a, b) return a.v > b.v end)
+table.sort(results, function(a, b)
+	local fa, fb = (a.p or 0) == 0, (b.p or 0) == 0
+	if fa ~= fb then return fa end
+	return a.v > b.v
+end)
 print(("## Best kits within %d ex (%d true evaluations, %.0fs)"):format(budget, evals, os.clock() - tStart))
 local shown = {}
 for _, c in ipairs(results) do
