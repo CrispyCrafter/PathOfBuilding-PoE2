@@ -72,6 +72,7 @@ local function switchBuildWS(which)
 	if activeWS == which then return end
 	activeWS = which
 	build.mainSocketGroup = (which == 1) and grp1 or grp2
+	build.itemsTab.activeItemSet.weaponSet = which
 	build.itemsTab.activeItemSet.useSecondWeaponSet = (which == 2)
 	for _, gi in ipairs(wsGroups[1]) do build.skillsTab.socketGroupList[gi].enabled = (which == 1) end
 	for _, gi in ipairs(wsGroups[2]) do build.skillsTab.socketGroupList[gi].enabled = (which == 2) end
@@ -249,7 +250,7 @@ local function evalSet(which, s, full)
 	end
 	switchBuildWS(which)
 	evals[which] = evals[which] + 1
-	local out = calcsByWS[which]({ addNodes = add, removeNodes = rem }, false, full and nil or FAST)
+	local out = calcsByWS[which]({ addNodes = add, removeNodes = rem, weaponSet = which }, false, full and nil or FAST)
 	local m = H.measure(out)
 	if not full then
 		if cacheN[which] > 20000 then cache[which], cacheN[which] = {}, 0 end
@@ -484,13 +485,14 @@ local function growMode(s, md, targetCount, v, greed)
 	end
 end
 
--- Fill remaining WS1 and WS2 budgets (up to min(wsCap, budget - n0)), and trunk if under budget
+-- Fill remaining trunk first (up to budget - wsCap), then WS1 and WS2 branches (up to min(wsCap, budget - n0)), then any spare trunk points
 local function refill(s, v0, v1, v2, greed)
+	local trunkTarget = budget - wsCap
+	if s.n0 < trunkTarget then growMode(s, 0, trunkTarget, v0, greed) end
 	local maxBranch = math.min(wsCap, budget - s.n0)
 	if maxBranch < 0 then return end
 	if s.n1 < maxBranch then growMode(s, 1, maxBranch, v1, greed) end
 	if s.n2 < maxBranch then growMode(s, 2, maxBranch, v2, greed) end
-	-- If trunk + max(n1,n2) is still under budget, grow trunk
 	local used = nTotal(s)
 	if used < budget then growMode(s, 0, s.n0 + (budget - used), v0, greed) end
 end
